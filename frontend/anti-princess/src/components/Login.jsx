@@ -19,7 +19,7 @@ export default function Login({ onLoginSuccess }) {
         }
 
         try {
-            const res = await axios.post(`http://127.0.0.1:3005/${endpoint}`, userData);
+            const res = await axios.post(`/api/${endpoint}`, userData);
             if (isRegistrering) {
                 alert('NewUser Registred ! ');
                 setIsRegistering(false); // <-- esto me lleva de vuelta al modo login
