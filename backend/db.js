@@ -1,19 +1,24 @@
-//aca uno .env y server.js
 import pg from 'pg';
-import dotenv from 'dotenv'; 
+import dotenv from 'dotenv';
 
-dotenv.config(); 
+dotenv.config();
 
-const { Client } = pg; 
-const client = new Client({
+const { Pool } = pg; // Cambiamos Client por Pool
+const pool = new Pool({
     connectionString: process.env.DATABASE_URL,
     ssl: {
-        rejectUnauthorized: false,
+        rejectUnauthorized: false, // Obligatorio para Neon
     },
 });
 
-client.connect()
-    .then(() => console.log('conectado a neon'))
-    .catch(err => console.error('ERROR'.err.stack));
+// En lugar de client.connect(), el pool se maneja solo.
+// Pero podemos probar la conexión así:
+pool.query('SELECT NOW()', (err, res) => {
+    if (err) {
+        console.error('Error conectando a Neon:', err.stack);
+    } else {
+        console.log('Conectado a Neon exitosamente');
+    }
+});
 
-export default client;
+export default pool;
