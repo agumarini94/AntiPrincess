@@ -3,11 +3,13 @@
   "buildCommand": "cd frontend/anti-princess && npm install && npm run build",
   "outputDirectory": "frontend/anti-princess/dist",
   "functions": {
-    "api/[...slug].js": {
+    "api/index.js": {
       "includeFiles": "backend/**"
     }
   },
-  "rewrites": [
-    { "source": "/(.*)", "destination": "/index.html" }
+  "routes": [
+    { "src": "/api/(.*)", "dest": "/api/index" },
+    { "handle": "filesystem" },
+    { "src": "/(.*)", "dest": "/index.html" }
   ]
 }
