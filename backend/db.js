@@ -4,10 +4,13 @@ import dotenv from 'dotenv';
 dotenv.config();
 
 const { Pool } = pg; // Cambiamos Client por Pool
+const connectionString = process.env.DATABASE_URL ||
+    `postgresql://${process.env.PGUSER}:${process.env.PGPASSWORD}@${process.env.PGHOST}/${process.env.PGDATABASE}?sslmode=require`;
+
 const pool = new Pool({
-    connectionString: process.env.DATABASE_URL,
+    connectionString,
     ssl: {
-        rejectUnauthorized: false, // Obligatorio para Neon
+        rejectUnauthorized: false,
     },
 });
 
