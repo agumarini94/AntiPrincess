@@ -3,6 +3,6 @@
   "buildCommand": "cd frontend/anti-princess && npm install && npm run build",
   "outputDirectory": "frontend/anti-princess/dist",
   "rewrites": [
-    { "source": "/(.*)", "destination": "/index.html" }
+    { "source": "/((?!api/).*)", "destination": "/index.html" }
   ]
 }
