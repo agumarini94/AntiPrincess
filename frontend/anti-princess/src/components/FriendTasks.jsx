@@ -1,7 +1,8 @@
 import React, { useState } from "react";
 import axios from "axios";
+import BASE_URL from '../config';
 
-const API_URL = `http://${window.location.hostname}:3005`;
+const API_URL = `${BASE_URL}/api`;
 
 const PRESET_FRIENDS_CHALLENGES = [
     { id: 'f1', name: "Group Run 5km", penalty: 20 },
@@ -14,7 +15,7 @@ export default function FriendsTasks({ user }) {
     const [myChallenges, setMyChallenges] = useState([]);
     const [selectedChallenge, setSelectedChallenge] = useState(null);
     const [players, setPlayers] = useState([]);
-    const [joinCode, setJoinCode] = useState(''); // --> Movido aquí para que funcione
+    const [joinCode, setJoinCode] = useState(''); // --> Movido aqui para que funcione
 
     const [formData, setFormData] = useState({
         name: '',
@@ -25,45 +26,68 @@ export default function FriendsTasks({ user }) {
         winners: 1
     });
 
+    // 1. ESTADOS DE FEEDBACK --> reemplazan todos los alert() del componente
+    const [isLoading, setIsLoading] = useState(false); // <-- true mientras espera respuesta del server
+    const [msg, setMsg] = useState({ text: '', type: '' }); // <-- type puede ser 'error' o 'success'
+
+    // Helper para mostrar un mensaje y que desaparezca solo despues de 3 segundos
+    const showMsg = (text, type = 'error') => {
+        setMsg({ text, type });
+        setTimeout(() => setMsg({ text: '', type: '' }), 3000);
+    };
+
+    // 2. CARGAR MIS CHALLENGES --> trae los grupos en los que participa el usuario
     const fetchMyChallenges = async () => {
-        if (!user?.id) return alert("Please login first");
+        if (!user?.id) return showMsg("Please login first");
+        setIsLoading(true);
         try {
             const res = await axios.get(`${API_URL}/my-challenges/${user.id}`);
             setMyChallenges(res.data);
             setView('my_list');
         } catch (err) {
-            alert("Error loading your challenges");
+            showMsg("Error loading your challenges");
+        } finally {
+            setIsLoading(false);
         }
     };
 
-    // --- AQUÍ ESTABA EL ERROR DE LLAVES ---
+    // 3. VER DETALLE DE UN CHALLENGE --> carga el ranking de jugadores
     const handleViewDetails = async (challenge) => {
         setSelectedChallenge(challenge);
+        setIsLoading(true);
         try {
             const res = await axios.get(`${API_URL}/challenge-players/${challenge.id}`);
             setPlayers(res.data);
             setView('details');
         } catch (err) {
             console.error(err);
-            alert("Error loading players");
+            showMsg("Error loading players");
+        } finally {
+            setIsLoading(false);
         }
     };
 
+    // 4. ENVIAR PRUEBA DEL DIA --> suma un punto al usuario en ese challenge
     const handleSubmitProof = async () => {
         if (!user?.id) return;
+        setIsLoading(true);
         try {
             await axios.post(`${API_URL}/submit-proof`, {
                 challenge_id: selectedChallenge.id,
                 user_id: user.id
             });
-            alert("¡Punto sumado! Sigue así.");
+            showMsg("Point added! Keep it up.", 'success'); // <-- feedback en verde en lugar de alert
             handleViewDetails(selectedChallenge);
         } catch (err) {
-            alert(err.response?.data?.error || "Error al enviar la prueba");
+            showMsg(err.response?.data?.error || "Error sending proof");
+        } finally {
+            setIsLoading(false);
         }
     };
 
+    // 5. CREAR CHALLENGE NUEVO --> le devuelve el join_code para compartir con amigos
     const handleCreateChallenge = async () => {
+        setIsLoading(true);
         try {
             const res = await axios.post(`${API_URL}/challenges`, {
                 name: formData.name,
@@ -74,40 +98,64 @@ export default function FriendsTasks({ user }) {
                 winners: formData.winners,
                 creator_id: user?.id || 1
             });
-            alert("Group Challenge Created! Share this code: " + res.data.join_code);
+            // EXITO --> mostramos el codigo en pantalla y volvemos al menu
+            showMsg(`Challenge created! Share this code with your friends: ${res.data.join_code}`, 'success');
             setView('menu');
         } catch (err) {
-            alert("Error creating challenge");
+            showMsg("Error creating challenge");
+        } finally {
+            setIsLoading(false);
         }
     };
 
+    // 6. UNIRSE A UN CHALLENGE CON CODIGO --> el usuario escribe el codigo que le pasaron
     const handleJoinChallenge = async () => {
+        setIsLoading(true);
         try {
             await axios.post(`${API_URL}/challenges/join`, {
                 user_id: user?.id || 1,
                 join_code: joinCode
             });
-            alert("Joined successfully!");
+            showMsg("Joined successfully!", 'success'); // <-- feedback en verde
             fetchMyChallenges();
         } catch (err) {
-            alert("Invalid code or already joined");
+            showMsg("Invalid code or you already joined this challenge");
+        } finally {
+            setIsLoading(false);
         }
     };
 
     const handleChange = (e) => {
         const { name, value } = e.target;
-        setFormData({ ...formData, [name]: value })
+        setFormData({ ...formData, [name]: value });
     };
 
     return (
         <div className="container">
             <h2>Challenge for Not Princess </h2>
 
+            {/* MENSAJE DE FEEDBACK GLOBAL --> aparece en todos los views del componente */}
+            {msg.text && (
+                <p style={{
+                    color: msg.type === 'success' ? '#00cc66' : '#ff4444',
+                    fontWeight: 'bold',
+                    marginBottom: '15px',
+                    padding: '10px',
+                    border: `1px solid ${msg.type === 'success' ? '#00cc66' : '#ff4444'}`,
+                    borderRadius: '8px'
+                }}>
+                    {msg.type === 'success' ? '✅' : '❌'} {msg.text}
+                </p>
+            )}
+
             {view === 'menu' && (
                 <div className="menu-container">
                     <button className="menu-button" onClick={() => setView('list')}> See our Challenges </button>
                     <button className="menu-button" onClick={() => setView('create')}> Create Challenge </button>
-                    <button className="menu-button" onClick={fetchMyChallenges}> My Challenges 🏆 </button>
+                    {/* MY CHALLENGES --> trae los datos del server al clickear */}
+                    <button className="menu-button" onClick={fetchMyChallenges} disabled={isLoading}>
+                        {isLoading ? 'Loading...' : 'My Challenges 🏆'}
+                    </button>
                     <button className="menu-button" onClick={() => setView('join')}> Join with code </button>
                 </div>
             )}
@@ -126,7 +174,7 @@ export default function FriendsTasks({ user }) {
 
             {view === 'my_list' && (
                 <div>
-                    <h3>My Groups </h3>
+                    <h3>My Groups</h3>
                     {myChallenges.length === 0 ? (
                         <p>You are not joined in any group</p>
                     ) : (
@@ -163,7 +211,10 @@ export default function FriendsTasks({ user }) {
                         <h4>Submit your proof</h4>
                         <input type="file" accept="image/*" capture="camera" style={{ marginBottom: '15px' }} />
                         <br />
-                        <button onClick={handleSubmitProof}> Confirm Submission </button>
+                        {/* BOTON DE SUBMIT --> se deshabilita mientras esta enviando */}
+                        <button onClick={handleSubmitProof} disabled={isLoading}>
+                            {isLoading ? 'Sending...' : 'Confirm Submission'}
+                        </button>
                     </div>
                     <button className="btn-secondary" onClick={() => setView('my_list')}> Back </button>
                 </div>
@@ -182,7 +233,10 @@ export default function FriendsTasks({ user }) {
                     <input name="days" type="number" value={formData.days} onChange={handleChange} />
                     <label>Entry Fee ($):</label>
                     <input name="entryFee" type="number" value={formData.entryFee} onChange={handleChange} />
-                    <button onClick={handleCreateChallenge}> START COMPETITION </button>
+                    {/* BOTON DE CREAR --> se deshabilita mientras espera respuesta del server */}
+                    <button onClick={handleCreateChallenge} disabled={isLoading}>
+                        {isLoading ? 'Creating...' : 'START COMPETITION'}
+                    </button>
                     <button className="btn-secondary" onClick={() => setView('menu')}>Cancel</button>
                 </div>
             )}
@@ -197,7 +251,10 @@ export default function FriendsTasks({ user }) {
                         value={joinCode}
                         onChange={(e) => setJoinCode(e.target.value.toUpperCase())}
                     />
-                    <button onClick={handleJoinChallenge}> JOIN NOW </button>
+                    {/* BOTON DE UNIRSE --> se deshabilita mientras espera respuesta */}
+                    <button onClick={handleJoinChallenge} disabled={isLoading}>
+                        {isLoading ? 'Joining...' : 'JOIN NOW'}
+                    </button>
                     <button className="btn-secondary" onClick={() => setView('menu')}>Back</button>
                 </div>
             )}

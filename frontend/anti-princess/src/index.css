@@ -35,6 +35,13 @@ h1 {
   line-height: 1.1;
 }
 
+/* TITULO EN CELULAR: el h1 es muy grande por defecto (3.2em), lo achicamos para que entre en pantalla chica */
+@media (max-width: 600px) {
+  h1 {
+    font-size: 2em;
+  }
+}
+
 button {
   border-radius: 8px;
   border: 1px solid transparent;

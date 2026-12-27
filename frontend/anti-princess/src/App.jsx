@@ -1,9 +1,8 @@
-import React, { useState, useContext } from 'react';
+import React, { useState, useEffect, useContext } from 'react';
 import { Routes, Route, useNavigate } from 'react-router-dom';
 import { ThemeContext } from './context/ThemeContext';
 import './App.css';
 import Tasks from './components/Tasks';
-import Boring from './components/Boring';
 import UserAntiPrinc from './components/UserAntiPrinc';
 import ErrorBoundary from './components/ErrorBoundary';
 import PrincessMode from './components/PrincessMode';
@@ -13,14 +12,49 @@ import CouplesTasks from './components/CoupleTasks';
 import Login from './components/Login';
 
 function App() {
-  // 1. Forzamos el usuario inicial para que no sea null
-  const [user, setUser] = useState(null); 
+  const [user, setUser] = useState(null);
   const navigate = useNavigate();
   const { bgColor, setBgColor, textColor, setTextColor } = useContext(ThemeContext);
 
+  // 1. RESTAURAR SESION AL REFRESCAR --> al arrancar la app, revisamos si habia una sesion activa
+  useEffect(() => {
+    const token = localStorage.getItem('token');
+    const savedUser = localStorage.getItem('user'); // <-- guardamos el user al hacer login
+
+    if (token && savedUser) {
+      // Decodificamos el payload del JWT (la parte del medio, en base64) para ver si expiró
+      // El JWT tiene 3 partes separadas por punto: header.payload.signature
+      try {
+        const payload = JSON.parse(atob(token.split('.')[1]));
+        const isExpired = payload.exp * 1000 < Date.now(); // <-- exp viene en segundos, Date.now() en ms
+
+        if (isExpired) {
+          // TOKEN VENCIDO --> limpiamos todo y mostramos el login
+          localStorage.removeItem('token');
+          localStorage.removeItem('user');
+        } else {
+          // TOKEN VALIDO --> restauramos el usuario y entramos directo sin pedir login
+          setUser(JSON.parse(savedUser));
+        }
+      } catch (e) {
+        // Si el token esta corrupto o malformado, limpiamos todo
+        localStorage.removeItem('token');
+        localStorage.removeItem('user');
+      }
+    }
+  }, []); // <-- el [] hace que esto corra solo una vez, cuando la app monta
+
+  // 2. LOGIN EXITOSO --> guardamos token Y user en localStorage para poder restaurar la sesion
+  const handleLoginSuccess = (userData) => {
+    localStorage.setItem('user', JSON.stringify(userData)); // <-- guardamos el user junto al token
+    setUser(userData);
+  };
+
   const handleLogout = () => {
-    setUser(null);
+    // LOGOUT --> limpiamos todo del localStorage, no solo el token
     localStorage.removeItem('token');
+    localStorage.removeItem('user');
+    setUser(null);
     navigate('/');
   };
 
@@ -36,52 +70,35 @@ function App() {
       alignItems: 'center'
     }}>
 
-      {/* --- ELIMINAMOS/COMENTAMOS LA CONDICIÓN DEL LOGIN PARA ENTRAR DIRECTO --- */}
       {!user ? (
-        <Login onLoginSuccess={(userData) => setUser(userData)} />
+        // LOGIN --> pasamos el nuevo handler que tambien guarda el user en localStorage
+        <Login onLoginSuccess={handleLoginSuccess} />
       ) : (
         <>
-          {/* BARRA DE USUARIO LOGUEADO */}
-          <div style={{ alignSelf: 'flex-end', padding: '10px 30px', display: 'flex', gap: '15px', alignItems: 'center' }}>
+          {/* BARRA DE USUARIO LOGUEADO --> usamos la clase topbar del App.css para que sea responsive en celular */}
+          <div className="topbar">
             <span>Welcome, <strong>{user?.username}</strong></span>
             <button onClick={handleLogout} style={{ background: '#ff4444', border: 'none', color: 'white', borderRadius: '5px', padding: '5px 10px', cursor: 'pointer' }}>
               Logout
             </button>
           </div>
 
-          {/* SECTOR DE CONFIGURACIÓN DE COLORES */}
-          <div style={{
-            border: '1px solid #444',
-            padding: '10px 20px',
-            marginBottom: '20px',
-            marginTop: '10px',
-            borderRadius: '12px',
-            display: 'flex',
-            alignItems: 'center',
-            gap: '15px',
-            backgroundColor: 'rgba(0,0,0,0.2)'
-          }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-              <label style={{ fontSize: '12px', color: '#aaa', textTransform: 'uppercase', letterSpacing: '1px' }}>Background:</label>
-              <input type="text" placeholder="ej: black" onChange={(e) => setBgColor(e.target.value)} style={{ background: 'transparent', border: 'none', borderBottom: '1px solid #666', color: 'white', outline: 'none', width: '100px' }} />
+          {/* SECTOR DE CONFIGURACIÓN DE COLORES --> usamos la clase color-panel para que en celular pase a columna */}
+          <div className="color-panel">
+            <div className="color-panel-group">
+              <label className="color-panel-label">Background:</label>
+              <input type="text" placeholder="ej: black" onChange={(e) => setBgColor(e.target.value)} className="color-panel-input" />
             </div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-              <label style={{ fontSize: '12px', color: '#aaa', textTransform: 'uppercase', letterSpacing: '1px' }}>LetterColor:</label>
-              <input type="text" placeholder="ej: yellow" onChange={(e) => setTextColor(e.target.value)} style={{ background: 'transparent', border: 'none', borderBottom: '1px solid #666', color: 'white', outline: 'none', width: '100px' }} />
+            <div className="color-panel-group">
+              <label className="color-panel-label">LetterColor:</label>
+              <input type="text" placeholder="ej: yellow" onChange={(e) => setTextColor(e.target.value)} className="color-panel-input" />
             </div>
           </div>
 
           <h1>Anti - Princess 🚫👑</h1>
 
-          <div style={{
-            maxWidth: '600px',
-            margin: '0 auto 30px auto',
-            padding: '20px',
-            backgroundColor: 'rgba(255, 255, 255, 0.05)',
-            borderRadius: '15px',
-            borderLeft: '4px solid red',
-            textAlign: 'center'
-          }}>
+          {/* DESCRIPCION --> usamos la clase description-card para que tenga menos margen en celular */}
+          <div className="description-card">
             <p style={{ fontSize: '18px', lineHeight: '1.6', color: '#ccc', fontStyle: 'italic' }}>
               Bored or stuck? This app is built to **push you into action.**
             </p>
@@ -91,8 +108,7 @@ function App() {
             <Routes>
               <Route path='/' element={
                 <div className="menu-container">
-                  <button className="menu-button" onClick={() => navigate('/boring')}>Im boring what can i do ?🔋</button>
-                  <button className="menu-button" onClick={() => navigate('/user')}>Create your Anti-Pricess 😎</button>
+                  <button className="menu-button" onClick={() => navigate('/user')}>Create your Anti-Princess 😎</button>
                   <button className="menu-button" onClick={() => navigate('/coupleTasks')}>Create Tasks for couples</button>
                   <button className="menu-button" onClick={() => navigate('/groupPrincess')}>Challenge for group of princess</button>
                   <button className="menu-button" onClick={() => navigate('/hardTasks')}>Do a very hard Task🔥</button>
@@ -101,7 +117,6 @@ function App() {
                 </div>
               } />
 
-              <Route path="/boring" element={<Boring user={user} />} />
               <Route path='/user' element={<UserAntiPrinc />} />
               <Route path='/admin' element={<Tasks user={user} />} />
               <Route path="/princess" element={<PrincessMode />} />

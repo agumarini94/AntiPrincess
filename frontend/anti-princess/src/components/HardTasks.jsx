@@ -58,7 +58,20 @@ It’s a motivation tool — and the pressure is the point. </p>
                 <div className="menu-container" style={{ width: '100%', maxWidth: '600px' }}>
                     <div className="menu-button" style={{ height: 'auto', padding: '30px', flexDirection: 'column', gap: '15px', cursor: 'default' }}>
                         <h3>Contract :</h3>
-
+                        <div style={{ width: '100%', textAlign: 'left' }}>
+                            <p>1. Select who gets your money only if u fail:</p>
+                            <select
+                                style={{ width: '100%', padding: '10px', background: '#222', color: 'white' }}
+                                value={targetONG}
+                                onChange={(e) => setTargetONG(e.target.value)}
+                            >
+                                <option value="MyPartner">MyPartner</option>
+                                <option value="Greenpeace">Greenpeace</option>
+                                <option value="Apple">Apple</option>
+                                <option value="Donald Trump">Donald Trump</option>
+                            </select>
+                        </div>
+                        
                         <div style={{ width: '100%', textAlign: 'left' }}>
                             <p>2. Select your Challenge:</p>
                             <select
@@ -74,19 +87,7 @@ It’s a motivation tool — and the pressure is the point. </p>
                             </select>
                         </div>
 
-                        <div style={{ width: '100%', textAlign: 'left' }}>
-                            <p>1. Select who gets your money only if u fail:</p>
-                            <select
-                                style={{ width: '100%', padding: '10px', background: '#222', color: 'white' }}
-                                value={targetONG}
-                                onChange={(e) => setTargetONG(e.target.value)}
-                            >
-                                <option value="MyPartner">MyPartner</option>
-                                <option value="Greenpeace">Greenpeace</option>
-                                <option value="Apple">Apple</option>
-                                <option value="Donald Trump">Donald Trump</option>
-                            </select>
-                        </div>
+                        
 
                         <div style={{ width: '100%', textAlign: 'left' }}>
                             <p>Dates card (simulated)</p>

@@ -11,3 +11,7 @@ frontend/.env
 # Archivos de compilación y basura
 dist/
 .DS_Store
+.vercel
+.env*
+
+__pycache__/

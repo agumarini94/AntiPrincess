@@ -66,3 +66,119 @@
 .read-the-docs {
   color: #888;
 }
+
+/* BARRA SUPERIOR: la parte de arriba con el nombre del usuario y el boton de logout */
+.topbar {
+  align-self: flex-end;
+  padding: 10px 30px;
+  display: flex;
+  gap: 15px;
+  align-items: center;
+  flex-wrap: wrap; /* <-- si no entra en una sola fila, baja a la siguiente */
+  justify-content: flex-end;
+}
+
+/* PANEL DE COLORES: el cuadro donde el usuario cambia el color de fondo y de letra */
+.color-panel {
+  border: 1px solid #444;
+  padding: 10px 20px;
+  margin-bottom: 20px;
+  margin-top: 10px;
+  border-radius: 12px;
+  display: flex;
+  align-items: center;
+  gap: 15px;
+  background-color: rgba(0,0,0,0.2);
+  flex-wrap: wrap; /* <-- en celular se acomoda en columna en vez de fila */
+  justify-content: center;
+}
+
+/* GRUPO DE COLOR: cada par de label + input dentro del panel */
+.color-panel-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/* LABEL DEL COLOR: el texto pequeño que dice Background o LetterColor */
+.color-panel-label {
+  font-size: 12px;
+  color: #aaa;
+  text-transform: uppercase;
+  letter-spacing: 1px;
+}
+
+/* INPUT DEL COLOR: donde el usuario escribe el color que quiere */
+.color-panel-input {
+  background: transparent;
+  border: none;
+  border-bottom: 1px solid #666;
+  color: white;
+  outline: none;
+  width: 100px;
+}
+
+/* DESCRIPCION: el cuadro con el texto que explica para que sirve la app */
+.description-card {
+  max-width: 600px;
+  margin: 0 auto 30px auto;
+  padding: 20px;
+  background-color: rgba(255, 255, 255, 0.05);
+  border-radius: 15px;
+  border-left: 4px solid red;
+  text-align: center;
+}
+
+/* FORMULARIO DE LOGIN: el contenedor del login con menos padding en celular para que no se corte */
+.login-wrapper {
+  padding: 50px;
+  text-align: center;
+}
+
+/* RESPONSIVE PARA CELULAR: todo lo de arriba se achica y reacomoda para que entre bien en un iPhone */
+@media (max-width: 600px) {
+
+  /* reducimos el padding del contenedor principal para que no se coma el espacio */
+  #root {
+    padding: 1rem 0.75rem;
+  }
+
+  /* la barra de usuario tiene menos padding para que no se salga de la pantalla */
+  .topbar {
+    padding: 8px 15px;
+    gap: 10px;
+  }
+
+  /* el panel de colores pasa a ser columna --> cada opcion ocupa su propia fila */
+  .color-panel {
+    flex-direction: column;
+    align-items: flex-start;
+    padding: 12px 15px;
+    gap: 10px;
+    width: calc(100% - 30px);
+    box-sizing: border-box;
+  }
+
+  /* el menu de botones ocupa todo el ancho de la pantalla */
+  .menu-container {
+    max-width: 100%;
+    padding: 0 5px;
+  }
+
+  /* los botones del menu son un poco mas chicos para que entren bien en celular */
+  .menu-button {
+    font-size: 13px;
+    height: 52px;
+  }
+
+  /* la descripcion tiene menos margen en celular */
+  .description-card {
+    margin: 0 0 20px 0;
+    padding: 15px;
+  }
+
+  /* el login tiene menos padding en celular para que el formulario no se corte en la pantalla */
+  .login-wrapper {
+    padding: 30px 20px;
+  }
+}

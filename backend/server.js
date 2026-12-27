@@ -77,7 +77,54 @@ app.post('/api/tasks', async (req, res) => {
     }
 });
 
-// --- 4. DESAFÍOS EN GRUPO ---
+// --- Registro para tareas completadas : ----- FALTA TERMINAR ESTO ! 
+app.post('/api/tasks/complete', async (req, res) => {
+    const { taskId, userID, taskText } = req.body;
+
+    try {
+        //Agrego en el historial que cree en Neon
+        const historyQuery = `
+        INSERT INTO task_history (task_name, user_id)
+        VALUES ($1, $2) RETURNING * 
+        `;
+        await client.query(historyQuery, [taskText, user_id]);
+        
+        //2 Borro la tarea de la lista de pendientes
+        
+        await client.query(
+            `
+            DELETE FROM tasks WHERE id = $1 AND user_id = $2
+            `,
+            [taskId, userID]
+        );
+        res.json({ message: "Tarea completada y guardada en el historial" });
+    } catch (err) {
+        console.error(err);
+        res.status(500).json({ error: "Error al completar la tarea" });
+    }
+});
+// --- 4. ELIMINAR TAREA ---
+// Recibe el id de la tarea y el userId para verificar que sea el dueño antes de borrar
+app.delete('/api/tasks/:taskId', async (req, res) => {
+    const { taskId } = req.params;
+    const { userId } = req.body; // <-- el frontend nos manda quien esta intentando borrar
+    try {
+        // Solo borramos si la tarea le pertenece al usuario que lo pide
+        const result = await client.query(
+            'DELETE FROM tasks WHERE id = $1 AND user_id = $2 RETURNING id',
+            [taskId, userId]
+        );
+        if (result.rowCount === 0) {
+            // No encontro nada --> o no existe, o no le pertenece al usuario
+            return res.status(404).json({ error: "Task not found or not yours" });
+        }
+        res.json({ message: "Task deleted" });
+    } catch (err) {
+        res.status(500).json({ error: "Could not delete the task" });
+    }
+});
+
+// --- 5. DESAFÍOS EN GRUPO ---
 const generateJoinCode = () => Math.random().toString(36).substring(2, 8).toUpperCase();
 
 app.post('/api/challenges', async (req, res) => {

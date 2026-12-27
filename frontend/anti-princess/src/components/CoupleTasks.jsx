@@ -2,10 +2,10 @@ import React, { useState } from "react";
 
 // Lista de desafíos románticos (Sweet & Romantic)
 const ROMANTIC_CHALLENGES = [
-    { id: 'r1', name: "Romantic Dinner Date", description: "Organize a dinner without phones.", penalty: 20 },
-    { id: 'r2', name: "Love Letter Exchange", description: "Write and exchange handwritten letters.", penalty: 10 },
+    { id: 'r1', name: "2km Run Together", description: "Go and run 5km. No stopping allowed", penalty: 20 },
+    { id: 'r2', name: "HIIT Session", description: "20-minute high-intensity workout together", penalty: 10 },
     { id: 'r3', name: "Sunset Walk", description: "Walk together during sunset for 30 min.", penalty: 15 },
-    { id: 'r4', name: "Breakfast in Bed", description: "Surprise your partner with breakfast tomorrow morning.", penalty: 12 },
+    { id: 'r4', name: "Not use phone", description: "Go walk without phone 30 minutes", penalty: 12 },
     { id: 'r5', name: "Do yoga together", description: "Start to do yoga together for 30 minutes", penalty: 15 }
 ];
 
