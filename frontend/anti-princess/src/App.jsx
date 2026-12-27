@@ -10,6 +10,7 @@ import HardTasks from './components/HardTasks';
 import FriendsTasks from './components/FriendTasks';
 import CouplesTasks from './components/CoupleTasks';
 import Login from './components/Login';
+import Boring from './components/Boring';
 
 function App() {
   const [user, setUser] = useState(null);
@@ -109,6 +110,7 @@ function App() {
               <Route path='/' element={
                 <div className="menu-container">
                   <button className="menu-button" onClick={() => navigate('/user')}>Create your Anti-Princess 😎</button>
+                  <button className="menu-button" onClick={() => navigate('/boring')}>I'm bored, what can I do? 🔋</button>
                   <button className="menu-button" onClick={() => navigate('/coupleTasks')}>Create Tasks for couples</button>
                   <button className="menu-button" onClick={() => navigate('/groupPrincess')}>Challenge for group of princess</button>
                   <button className="menu-button" onClick={() => navigate('/hardTasks')}>Do a very hard Task🔥</button>
@@ -118,6 +120,7 @@ function App() {
               } />
 
               <Route path='/user' element={<UserAntiPrinc />} />
+              <Route path="/boring" element={<Boring user={user} />} />
               <Route path='/admin' element={<Tasks user={user} />} />
               <Route path="/princess" element={<PrincessMode />} />
               <Route path='/hardTasks' element={<HardTasks />} />
