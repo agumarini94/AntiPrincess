@@ -62,7 +62,8 @@ app.get('/api/tasks/:userId', async (req, res) => {
         const result = await client.query(query, [userId]);
         res.json(result.rows);
     } catch (err) {
-        res.status(500).json({ error: "Error al obtener tareas" });
+    console.error('Error obteniendo tareas:', err.message, err.code);
+    res.status(500).json({ error: "Error al obtener tareas" });
     }
 });
 
@@ -73,7 +74,8 @@ app.post('/api/tasks', async (req, res) => {
         const result = await client.query(query, [text, completed || false, userId]);
         res.status(201).json(result.rows[0]);
     } catch (err) {
-        res.status(500).json({ error: 'No se pudo guardar la tarea' });
+    console.error('Error guardando tarea:', err.message, err.code);
+    res.status(500).json({ error: 'No se pudo guardar la tarea' });
     }
 });
 
