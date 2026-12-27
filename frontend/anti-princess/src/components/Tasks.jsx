@@ -94,7 +94,7 @@ export default function Tasks({ user }) {
         <div className="container" style={{ display: 'flex', flexDirection: 'column', alignItems: 'center' }}>
             <h1>ADDING TASKS FOR ANTI-PRINC@SS</h1>
 
-            <div style={{ marginBottom: '10px', display: 'flex', gap: '10px' }}>
+            <div style={{ marginBottom: '10px', display: 'flex', gap: '10px', width: '100%', maxWidth: '500px' }}>
                 <input
                     type="text"
                     placeholder='Write a task'
@@ -104,7 +104,7 @@ export default function Tasks({ user }) {
                         border: '1px solid #444',
                         background: '#1e1e1e',
                         color: 'white',
-                        width: '250px'
+                        flex: 1, minWidth: 0
                     }}
                     value={inputValue}
                     onChange={handleAddingTask}

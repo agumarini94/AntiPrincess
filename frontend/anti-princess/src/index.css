@@ -73,3 +73,18 @@ button:focus-visible {
     background-color: #f9f9f9;
   }
 }
+
+
+/* para el celu */
+/* ARREGLOS PARA CELULAR: que el padding no agrande las cajas y que nada se salga de la pantalla */
+*, *::before, *::after {
+  box-sizing: border-box;
+}
+
+html, body {
+  overflow-x: hidden;
+}
+
+h1, h2, h3, p {
+  overflow-wrap: anywhere;
+}

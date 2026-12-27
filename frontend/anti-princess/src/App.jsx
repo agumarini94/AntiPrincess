@@ -64,7 +64,7 @@ function App() {
       backgroundColor: bgColor,
       color: textColor,
       minHeight: '100vh',
-      width: '100vw',
+      width: '100%',
       transition: '0.3s',
       display: 'flex',
       flexDirection: 'column',

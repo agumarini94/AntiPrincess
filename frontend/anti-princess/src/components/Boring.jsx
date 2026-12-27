@@ -98,9 +98,9 @@ function Boring({user}) {
 
             {/* Botón para cambiar solo una vez */}
             {canChange ? (
-                <button className="menu-button" onClick={handleChangeOnce} style={{ width: '300px', backgroundColor: '#333' }}>
-                    CHANGE (ONLY ONCE) 🔄
-                </button>
+                    <button className="menu-button" onClick={handleChangeOnce} style={{ width: '300px', maxWidth: '100%', backgroundColor: '#333' }}>
+                        CHANGE (ONLY ONCE) 🔄
+                    </button>
             ) : (
                 <p style={{ color: 'gray' }}>No more changes allowed</p>
             )}
