@@ -168,64 +168,72 @@ app.delete('/api/tasks/:taskId', requireAuth, async (req, res) => {
 });
 
 // --- 5. DESAFÍOS EN GRUPO ---
-const generateJoinCode = () => Math.random().toString(36).substring(2, 8).toUpperCase();
+// Reglas: cada día cumplido suma points_per_day (3) puntos. Día sin check-in = 0 (automático).
+// Los días se cuentan con la hora de Israel (APP_TZ), no con la del servidor.
+const APP_TZ = process.env.APP_TZ || 'Asia/Jerusalem';
 
-app.post('/api/challenges', requireAuth, async (req, res) => {
-    const { name, description, princess, days, money, winners } = req.body;
-    const creator_id = req.userId; // el creador es siempre el usuario del token
-    const join_code = generateJoinCode();
-    try {
-        const challengeQuery = `
-            INSERT INTO challenges (name, description, princess, days, money, winners, creator_id, join_code)
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING *`;
-        const newChallenge = await client.query(challengeQuery, [name, description, princess, days, money, winners, creator_id, join_code]);
-        const challengeId = newChallenge.rows[0].id;
+// Fecha de HOY en formato YYYY-MM-DD, según la hora de Israel
+const todayStr = () =>
+    new Intl.DateTimeFormat('en-CA', {
+        timeZone: APP_TZ, year: 'numeric', month: '2-digit', day: '2-digit'
+    }).format(new Date());
 
-        await client.query('INSERT INTO user_challenges (user_id, challenge_id) VALUES ($1, $2)', [creator_id, challengeId]);
-        res.status(201).json(newChallenge.rows[0]);
-    } catch (err) {
-        console.error('Error creando desafío:', err.message, err.code);
-        res.status(500).json({ error: "Error al crear el desafío" });
+const toUTC = (s) => {
+    const [y, m, d] = s.split('-').map(Number);
+    return Date.UTC(y, m - 1, d);
+};
+const daysBetween = (a, b) => Math.round((toUTC(b) - toUTC(a)) / 86400000);
+const addDays = (s, n) => new Date(toUTC(s) + n * 86400000).toISOString().slice(0, 10);
+
+// Estado del desafío: todavía no empezó (upcoming), en curso (active) o terminado (finished)
+const getState = (challenge, today) => {
+    const days = challenge.days || 1;
+    const start = challenge.start_date || today;
+    const diff = daysBetween(start, today);
+    const ends_on = addDays(start, days - 1);
+    if (diff < 0) return { status: 'upcoming', day_number: 0, starts_in_days: -diff, start_date: start, ends_on };
+    if (diff >= days) return { status: 'finished', day_number: days, starts_in_days: 0, start_date: start, ends_on };
+    return { status: 'active', day_number: diff + 1, starts_in_days: 0, start_date: start, ends_on };
+};
+
+// Calcula quién gana y cuánto le toca a cada uno (pozo repartido entre los ganadores)
+const computeResults = (members, challenge) => {
+    const pool = Number(challenge.money) * members.length;
+    const ranked = [...members].sort((a, b) => b.points - a.points);
+    if (ranked.length === 0 || ranked[0].points === 0) {
+        // Nadie cumplió ningún día: cada uno recupera lo suyo
+        return { refund: true, pool, winners: [] };
     }
-});
+    const winnersCount = Math.max(1, Math.min(challenge.winners || 1, ranked.length));
+    const cutoff = ranked[winnersCount - 1].points;
+    // Los empatados en el último puesto ganador también entran y se reparten el premio
+    const winners = ranked.filter((m) => m.points >= cutoff && m.points > 0);
+    const share = Math.round((pool / winners.length) * 100) / 100;
+    return {
+        refund: false,
+        pool,
+        winners: winners.map((w) => ({ user_id: w.user_id, username: w.username, amount: share }))
+    };
+};
 
-app.post('/api/challenges/join', requireAuth, async (req, res) => {
-    const { join_code } = req.body;
-    try {
-        const challengeSearch = await client.query('SELECT id FROM challenges WHERE join_code = $1', [join_code]);
-        if (challengeSearch.rows.length === 0) return res.status(404).json({ error: "Código no encontrado" });
+const CHALLENGE_COLUMNS = `
+    c.id, c.name, c.description, c.princess AS max_players, c.days, c.money, c.winners,
+    c.creator_id, c.join_code, c.points_per_day,
+    to_char(c.start_date, 'YYYY-MM-DD') AS start_date`;
 
-        const challenge_id = challengeSearch.rows[0].id;
-        await client.query('INSERT INTO user_challenges (user_id, challenge_id) VALUES ($1, $2) ON CONFLICT DO NOTHING', [req.userId, challenge_id]);
-        res.json({ message: "¡Te has unido con éxito!", challenge_id });
-    } catch (err) {
-        console.error('Error uniéndose al desafío:', err.message, err.code);
-        res.status(500).json({ error: "No pudiste unirte al desafío" });
+const validChallengeId = (req, res, next) => {
+    if (!/^\d+$/.test(req.params.challengeId)) {
+        return res.status(400).json({ error: 'Invalid challenge id' });
     }
-});
+    next();
+};
 
-app.get('/api/my-challenges/:userId', requireAuth, mustBeSameUser, async (req, res) => {
-    try {
-        const query = `
-            SELECT c.* FROM challenges c
-            JOIN user_challenges uc ON c.id = uc.challenge_id
-            WHERE uc.user_id = $1
-            ORDER BY c.created_at DESC`;
-        const result = await client.query(query, [req.userId]);
-        res.json(result.rows);
-    } catch (err) {
-        console.error('Error obteniendo desafíos:', err.message, err.code);
-        res.status(500).json({ error: "Not possible get your challenges" });
-    }
-});
-
-// Solo pueden ver los participantes quienes participan del desafío
+// Solo pueden ver y participar los integrantes del desafío
 const mustBeMember = async (req, res, next) => {
-    const challengeId = req.params.challengeId || req.body.challenge_id;
     try {
         const member = await client.query(
             'SELECT 1 FROM user_challenges WHERE user_id = $1 AND challenge_id = $2',
-            [req.userId, challengeId]
+            [req.userId, req.params.challengeId]
         );
         if (member.rows.length === 0) {
             return res.status(403).json({ error: 'You are not part of this challenge' });
@@ -237,35 +245,270 @@ const mustBeMember = async (req, res, next) => {
     }
 };
 
-app.get('/api/challenge-players/:challengeId', requireAuth, mustBeMember, async (req, res) => {
-    const { challengeId } = req.params;
+const generateJoinCode = () => Math.random().toString(36).substring(2, 8).toUpperCase();
+
+// Crear desafío
+app.post('/api/challenges', requireAuth, async (req, res) => {
+    const name = String(req.body.name || '').trim();
+    const description = String(req.body.description || '').trim();
+    const days = parseInt(req.body.days, 10);
+    const money = Number(req.body.money);
+    const maxPlayers = parseInt(req.body.princess, 10);
+    const winners = parseInt(req.body.winners, 10) || 1;
+
+    if (!name || name.length > 100) return res.status(400).json({ error: 'Give the challenge a name (max 100 characters)' });
+    if (!Number.isInteger(days) || days < 1 || days > 365) return res.status(400).json({ error: 'Days must be between 1 and 365' });
+    if (!Number.isFinite(money) || money < 0 || money > 10000) return res.status(400).json({ error: 'Entry fee must be between 0 and 10000' });
+    if (!Number.isInteger(maxPlayers) || maxPlayers < 2 || maxPlayers > 50) return res.status(400).json({ error: 'Players must be between 2 and 50' });
+
+    const today = todayStr();
+    const start_date = req.body.start === 'tomorrow' ? addDays(today, 1) : today;
+
     try {
-        const query = `
-            SELECT u.username, uc.is_eliminated,
-            (SELECT COUNT(*) FROM challenge_submissions cs WHERE cs.user_id = u.id AND cs.challenge_id = $1) as points
-            FROM users u
-            JOIN user_challenges uc ON u.id = uc.user_id
-            WHERE uc.challenge_id = $1`;
-        const result = await client.query(query, [challengeId]);
-        res.json(result.rows);
+        let challenge = null;
+        // El código de invitación es único: si justo se repite, probamos con otro
+        for (let attempt = 0; attempt < 5 && !challenge; attempt++) {
+            try {
+                const result = await client.query(
+                    `INSERT INTO challenges (name, description, princess, days, money, winners, creator_id, join_code, start_date)
+                     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::date) RETURNING id, join_code`,
+                    [name, description, maxPlayers, days, money, Math.min(winners, maxPlayers), req.userId, generateJoinCode(), start_date]
+                );
+                challenge = result.rows[0];
+            } catch (err) {
+                if (err.code !== '23505') throw err;
+            }
+        }
+        if (!challenge) return res.status(500).json({ error: 'Could not generate an invite code, try again' });
+
+        await client.query('INSERT INTO user_challenges (user_id, challenge_id) VALUES ($1, $2)', [req.userId, challenge.id]);
+        res.status(201).json(challenge);
     } catch (err) {
-        console.error('Error obteniendo participantes:', err.message, err.code);
-        res.status(500).json({ error: "Error al obtener participantes" });
+        console.error('Error creando desafío:', err.message, err.code);
+        res.status(500).json({ error: 'Error al crear el desafío' });
     }
 });
 
-app.post('/api/submit-proof', requireAuth, mustBeMember, async (req, res) => {
-    const { challenge_id } = req.body;
+// Unirse con código
+app.post('/api/challenges/join', requireAuth, async (req, res) => {
+    const code = String(req.body.join_code || '').trim().toUpperCase();
+    if (!code) return res.status(400).json({ error: 'Enter the invite code' });
+
     try {
-        await client.query('INSERT INTO challenge_submissions (challenge_id, user_id) VALUES ($1, $2)', [challenge_id, req.userId]);
-        res.json({ message: "Punto sumado con éxito" });
-    } catch (err) {
-        if (err.code === '23505') {
-            res.status(400).json({ error: "Ya subiste tu prueba por hoy" });
-        } else {
-            console.error('Error guardando progreso:', err.message, err.code);
-            res.status(500).json({ error: "Error al guardar el progreso" });
+        const found = await client.query(
+            `SELECT ${CHALLENGE_COLUMNS} FROM challenges c WHERE c.join_code = $1`,
+            [code]
+        );
+        if (found.rows.length === 0) return res.status(404).json({ error: 'Code not found' });
+        const challenge = found.rows[0];
+
+        const already = await client.query(
+            'SELECT 1 FROM user_challenges WHERE user_id = $1 AND challenge_id = $2',
+            [req.userId, challenge.id]
+        );
+        if (already.rows.length > 0) {
+            return res.json({ challenge_id: challenge.id, already_joined: true });
         }
+
+        if (getState(challenge, todayStr()).status === 'finished') {
+            return res.status(400).json({ error: 'This challenge is already over' });
+        }
+
+        if (challenge.max_players > 0) {
+            const count = await client.query('SELECT COUNT(*)::int AS n FROM user_challenges WHERE challenge_id = $1', [challenge.id]);
+            if (count.rows[0].n >= challenge.max_players) {
+                return res.status(400).json({ error: 'This group is full' });
+            }
+        }
+
+        await client.query(
+            'INSERT INTO user_challenges (user_id, challenge_id) VALUES ($1, $2) ON CONFLICT DO NOTHING',
+            [req.userId, challenge.id]
+        );
+        res.json({ challenge_id: challenge.id, already_joined: false });
+    } catch (err) {
+        console.error('Error uniéndose al desafío:', err.message, err.code);
+        res.status(500).json({ error: 'Could not join the challenge' });
+    }
+});
+
+// Mis desafíos (con resumen de cada uno)
+app.get('/api/my-challenges/:userId', requireAuth, mustBeSameUser, async (req, res) => {
+    const today = todayStr();
+    try {
+        const result = await client.query(
+            `SELECT ${CHALLENGE_COLUMNS},
+                (SELECT COUNT(*)::int FROM user_challenges x WHERE x.challenge_id = c.id) AS members,
+                (SELECT COUNT(*)::int FROM challenge_submissions s
+                    WHERE s.challenge_id = c.id AND s.user_id = $1 AND s.status = 'completed') AS my_check_ins,
+                EXISTS (SELECT 1 FROM challenge_submissions s
+                    WHERE s.challenge_id = c.id AND s.user_id = $1 AND s.status = 'completed'
+                    AND s.submitted_at = $2::date) AS checked_in_today
+             FROM challenges c
+             JOIN user_challenges uc ON uc.challenge_id = c.id AND uc.user_id = $1
+             ORDER BY c.created_at DESC`,
+            [req.userId, today]
+        );
+        res.json(result.rows.map((c) => ({
+            id: c.id,
+            name: c.name,
+            description: c.description,
+            join_code: c.join_code,
+            days: c.days,
+            money: Number(c.money),
+            max_players: c.max_players,
+            members: c.members,
+            is_creator: c.creator_id === req.userId,
+            my_points: c.my_check_ins * c.points_per_day,
+            checked_in_today: c.checked_in_today,
+            ...getState(c, today)
+        })));
+    } catch (err) {
+        console.error('Error obteniendo desafíos:', err.message, err.code);
+        res.status(500).json({ error: 'Not possible get your challenges' });
+    }
+});
+
+// Pantalla del grupo: datos del desafío, integrantes con puntos, pozo y resultados
+app.get('/api/challenges/:challengeId', requireAuth, validChallengeId, mustBeMember, async (req, res) => {
+    const today = todayStr();
+    const { challengeId } = req.params;
+    try {
+        const found = await client.query(`SELECT ${CHALLENGE_COLUMNS} FROM challenges c WHERE c.id = $1`, [challengeId]);
+        if (found.rows.length === 0) return res.status(404).json({ error: 'Challenge not found' });
+        const c = found.rows[0];
+
+        const rows = await client.query(
+            `SELECT u.id AS user_id, u.username, uc.paid,
+                    COUNT(cs.id)::int AS check_ins,
+                    COALESCE(BOOL_OR(cs.submitted_at = $2::date), false) AS checked_in_today
+             FROM user_challenges uc
+             JOIN users u ON u.id = uc.user_id
+             LEFT JOIN challenge_submissions cs
+                    ON cs.challenge_id = uc.challenge_id AND cs.user_id = uc.user_id AND cs.status = 'completed'
+             WHERE uc.challenge_id = $1
+             GROUP BY u.id, u.username, uc.paid, uc.joined_at
+             ORDER BY uc.joined_at ASC`,
+            [challengeId, today]
+        );
+
+        const members = rows.rows
+            .map((m) => ({
+                user_id: m.user_id,
+                username: m.username,
+                points: m.check_ins * c.points_per_day,
+                check_ins: m.check_ins,
+                checked_in_today: m.checked_in_today,
+                paid: m.paid,
+                is_me: m.user_id === req.userId,
+                is_creator: m.user_id === c.creator_id
+            }))
+            .sort((a, b) => b.points - a.points || a.username.localeCompare(b.username));
+
+        const state = getState(c, today);
+        const perPlayer = Number(c.money);
+        const paidCount = members.filter((m) => m.paid).length;
+        const me = members.find((m) => m.is_me);
+
+        res.json({
+            id: c.id,
+            name: c.name,
+            description: c.description,
+            join_code: c.join_code,
+            days: c.days,
+            max_players: c.max_players,
+            winners: c.winners,
+            points_per_day: c.points_per_day,
+            is_creator: c.creator_id === req.userId,
+            ...state,
+            today,
+            pool: {
+                per_player: perPlayer,
+                players: members.length,
+                total: perPlayer * members.length,
+                paid_count: paidCount,
+                paid_total: perPlayer * paidCount
+            },
+            me: { points: me.points, checked_in_today: me.checked_in_today },
+            members,
+            results: state.status === 'finished' ? computeResults(members, c) : null
+        });
+    } catch (err) {
+        console.error('Error obteniendo el grupo:', err.message, err.code);
+        res.status(500).json({ error: 'Error al obtener el grupo' });
+    }
+});
+
+// "Cumplí hoy": suma los puntos del día (una sola vez por día)
+app.post('/api/challenges/:challengeId/checkin', requireAuth, validChallengeId, mustBeMember, async (req, res) => {
+    const today = todayStr();
+    const { challengeId } = req.params;
+    try {
+        const found = await client.query(`SELECT ${CHALLENGE_COLUMNS} FROM challenges c WHERE c.id = $1`, [challengeId]);
+        if (found.rows.length === 0) return res.status(404).json({ error: 'Challenge not found' });
+        const c = found.rows[0];
+        const state = getState(c, today);
+
+        if (state.status === 'upcoming') return res.status(400).json({ error: `This challenge starts on ${state.start_date}` });
+        if (state.status === 'finished') return res.status(400).json({ error: 'This challenge is over' });
+
+        const inserted = await client.query(
+            `INSERT INTO challenge_submissions (challenge_id, user_id, submitted_at, status)
+             VALUES ($1, $2, $3::date, 'completed')
+             ON CONFLICT (challenge_id, user_id, submitted_at) DO NOTHING
+             RETURNING id`,
+            [challengeId, req.userId, today]
+        );
+        if (inserted.rows.length === 0) return res.status(400).json({ error: 'You already checked in today' });
+        res.json({ message: `+${c.points_per_day} points`, points_added: c.points_per_day });
+    } catch (err) {
+        console.error('Error guardando check-in:', err.message, err.code);
+        res.status(500).json({ error: 'Error al guardar el progreso' });
+    }
+});
+
+// Deshacer el check-in de hoy (por si apretaste por error)
+app.delete('/api/challenges/:challengeId/checkin', requireAuth, validChallengeId, mustBeMember, async (req, res) => {
+    const today = todayStr();
+    const { challengeId } = req.params;
+    try {
+        const found = await client.query(`SELECT ${CHALLENGE_COLUMNS} FROM challenges c WHERE c.id = $1`, [challengeId]);
+        if (found.rows.length === 0) return res.status(404).json({ error: 'Challenge not found' });
+        if (getState(found.rows[0], today).status !== 'active') {
+            return res.status(400).json({ error: 'You can only undo while the challenge is running' });
+        }
+        const removed = await client.query(
+            'DELETE FROM challenge_submissions WHERE challenge_id = $1 AND user_id = $2 AND submitted_at = $3::date RETURNING id',
+            [challengeId, req.userId, today]
+        );
+        if (removed.rows.length === 0) return res.status(404).json({ error: 'You have no check-in today' });
+        res.json({ message: 'Check-in removed' });
+    } catch (err) {
+        console.error('Error deshaciendo check-in:', err.message, err.code);
+        res.status(500).json({ error: 'Error al deshacer el check-in' });
+    }
+});
+
+// El creador marca quién ya pagó su parte del pozo (por Bit, efectivo, etc.)
+app.patch('/api/challenges/:challengeId/members/:userId/paid', requireAuth, validChallengeId, mustBeMember, async (req, res) => {
+    const { challengeId, userId } = req.params;
+    if (typeof req.body.paid !== 'boolean') return res.status(400).json({ error: 'paid must be true or false' });
+    if (!/^\d+$/.test(userId)) return res.status(400).json({ error: 'Invalid user id' });
+    try {
+        const found = await client.query('SELECT creator_id FROM challenges WHERE id = $1', [challengeId]);
+        if (found.rows.length === 0) return res.status(404).json({ error: 'Challenge not found' });
+        if (found.rows[0].creator_id !== req.userId) {
+            return res.status(403).json({ error: 'Only the creator can mark payments' });
+        }
+        const updated = await client.query(
+            'UPDATE user_challenges SET paid = $1 WHERE challenge_id = $2 AND user_id = $3 RETURNING paid',
+            [req.body.paid, challengeId, userId]
+        );
+        if (updated.rows.length === 0) return res.status(404).json({ error: 'Member not found' });
+        res.json({ paid: updated.rows[0].paid });
+    } catch (err) {
+        console.error('Error marcando pago:', err.message, err.code);
+        res.status(500).json({ error: 'Could not update payment' });
     }
 });
 
