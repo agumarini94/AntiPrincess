@@ -37,6 +37,12 @@ function Confetti() {
     );
 }
 
+const urlBase64ToUint8Array = (base64) => {
+    const padding = '='.repeat((4 - (base64.length % 4)) % 4);
+    const raw = atob((base64 + padding).replace(/-/g, '+').replace(/_/g, '/'));
+    return Uint8Array.from([...raw].map((c) => c.charCodeAt(0)));
+};
+
 // Reduce la foto a ~900px y la pasa a JPEG liviano antes de enviarla
 const compressImage = (file) => new Promise((resolve, reject) => {
     const url = URL.createObjectURL(file);
@@ -76,6 +82,8 @@ export default function FriendsTasks({ user }) {
     const [form, setForm] = useState({ name: TYPES.sport.name, description: TYPES.sport.description, princess: 3, days: 7, money: 10, start: 'today', type: 'sport' });
     const [isLoading, setIsLoading] = useState(false);
     const [proofs, setProofs] = useState([]);       // pruebas de otros esperando mi voto
+    const [wall, setWall] = useState({ open: false, photos: [], has_more: false, loading: false });
+    const [remindersOn, setRemindersOn] = useState(false);
     const [celebrate, setCelebrate] = useState(false);
     const prevStatus = useRef(undefined);
     const [photo, setPhoto] = useState(null);       // foto elegida (ya comprimida) antes de enviar
@@ -111,6 +119,7 @@ export default function FriendsTasks({ user }) {
         setProofs([]);
         setPhoto(null);
         prevStatus.current = undefined;
+        setWall({ open: false, photos: [], has_more: false, loading: false });
         setGroupId(id);
         setView('group');
         loadGroup(id);
@@ -211,6 +220,66 @@ export default function FriendsTasks({ user }) {
         }
     };
 
+    const loadWall = async (reset = false) => {
+        setWall((w) => ({ ...w, loading: true, open: true }));
+        try {
+            const offset = reset ? 0 : wall.photos.length;
+            const res = await axios.get(`${API_URL}/challenges/${groupId}/wall?offset=${offset}`);
+            setWall((w) => ({ open: true, loading: false, has_more: res.data.has_more, photos: reset ? res.data.photos : [...w.photos, ...res.data.photos] }));
+        } catch (err) {
+            setWall((w) => ({ ...w, loading: false }));
+            showMsg(errText(err, 'Could not load photos'));
+        }
+    };
+
+    // ¿Este celular ya tiene los recordatorios activados?
+    useEffect(() => {
+        (async () => {
+            try {
+                if (!('serviceWorker' in navigator) || !('PushManager' in window)) return;
+                const reg = await navigator.serviceWorker.ready;
+                setRemindersOn(Boolean(await reg.pushManager.getSubscription()));
+            } catch { /* sin soporte: el botón mostrará la ayuda */ }
+        })();
+    }, []);
+
+    const enableReminders = async () => {
+        if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) {
+            return showMsg('To get reminders on iPhone: open the app from your Home Screen icon (Share → Add to Home Screen).');
+        }
+        try {
+            const perm = await Notification.requestPermission();
+            if (perm !== 'granted') return showMsg('Notifications are blocked. Allow them in your phone settings.');
+            const reg = await navigator.serviceWorker.ready;
+            const keyRes = await axios.get(`${API_URL}/push/public-key`);
+            const sub = await reg.pushManager.subscribe({
+                userVisibleOnly: true,
+                applicationServerKey: urlBase64ToUint8Array(keyRes.data.key)
+            });
+            await axios.post(`${API_URL}/push/subscribe`, sub.toJSON());
+            setRemindersOn(true);
+            await axios.post(`${API_URL}/push/test`);
+            showMsg('Reminders on! You should get a test notification now.', 'success');
+        } catch (err) {
+            showMsg(errText(err, 'Could not turn on reminders'));
+        }
+    };
+
+    const disableReminders = async () => {
+        try {
+            const reg = await navigator.serviceWorker.ready;
+            const sub = await reg.pushManager.getSubscription();
+            if (sub) {
+                await axios.delete(`${API_URL}/push/subscribe`, { data: { endpoint: sub.endpoint } });
+                await sub.unsubscribe();
+            }
+            setRemindersOn(false);
+            showMsg('Reminders off', 'success');
+        } catch (err) {
+            showMsg(errText(err, 'Could not turn off reminders'));
+        }
+    };
+
     const handleVote = async (proof, approve) => {
         try {
             await axios.post(`${API_URL}/challenges/${groupId}/proofs/${proof.id}/vote`, { approve });
@@ -280,6 +349,10 @@ export default function FriendsTasks({ user }) {
                     <button style={bigBtn} onClick={() => setView('join')}>🔑 Join with a code</button>
                     <button style={bigBtn} onClick={fetchMyChallenges} disabled={isLoading}>
                         {isLoading ? 'Loading...' : '📋 My challenges'}
+                    </button>
+                    <button style={{ ...bigBtn, background: 'transparent', border: '1px dashed #888' }}
+                        onClick={remindersOn ? disableReminders : enableReminders}>
+                        {remindersOn ? '🔔 Daily reminders: ON (tap to turn off)' : '🔕 Turn on daily reminders'}
                     </button>
                 </div>
             )}
@@ -529,6 +602,33 @@ export default function FriendsTasks({ user }) {
                             )}
                         </div>
                     ))}
+
+                    {/* Muro de fotos */}
+                    <div style={{ margin: '16px 0 4px' }}>
+                        {!wall.open ? (
+                            <button style={{ ...bigBtn, background: 'transparent', border: '1px solid #888' }} onClick={() => loadWall(true)}>
+                                📸 Photo wall
+                            </button>
+                        ) : (
+                            <div>
+                                <h4 style={{ textAlign: 'left', margin: '0 0 8px' }}>📸 Photo wall</h4>
+                                {wall.photos.length === 0 && !wall.loading && <p style={{ color: '#888' }}>No approved photos yet.</p>}
+                                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '8px' }}>
+                                    {wall.photos.map((p) => (
+                                        <div key={p.id} style={{ minWidth: 0 }}>
+                                            <img src={p.image} alt={`proof from ${p.username}`} style={{ width: '100%', aspectRatio: '1', objectFit: 'cover', borderRadius: '8px' }} />
+                                            <div style={{ fontSize: '0.75em', color: '#888', textAlign: 'left' }}>{p.username} · {p.day.slice(5)}</div>
+                                        </div>
+                                    ))}
+                                </div>
+                                {wall.has_more && (
+                                    <button style={{ ...bigBtn, marginTop: '10px' }} onClick={() => loadWall(false)} disabled={wall.loading}>
+                                        {wall.loading ? 'Loading...' : 'Show more'}
+                                    </button>
+                                )}
+                            </div>
+                        )}
+                    </div>
 
                     <div style={{ display: 'flex', gap: '8px', justifyContent: 'center' }}>
                         {backBtn('my_list', '← My challenges')}

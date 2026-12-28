@@ -42,3 +42,31 @@ self.addEventListener('fetch', (event) => {
   }
   // Todo lo demás (páginas, íconos, manifest) va siempre a la red: así nunca ves una versión vieja de la app.
 });
+
+// --- RECORDATORIOS (notificaciones push) ---
+self.addEventListener('push', (event) => {
+  let data = { title: 'AntiPrincess 👑', body: 'Time to check in!', url: '/groupPrincess' };
+  try { data = { ...data, ...event.data.json() }; } catch (e) { /* mensaje sin formato: usamos el texto por defecto */ }
+  event.waitUntil(
+    self.registration.showNotification(data.title, {
+      body: data.body,
+      icon: '/icons/icon-192.png',
+      badge: '/icons/icon-192.png',
+      data: { url: data.url }
+    })
+  );
+});
+
+// Al tocar la notificación, abre (o enfoca) la app en la pantalla de grupos
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const url = (event.notification.data && event.notification.data.url) || '/groupPrincess';
+  event.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((list) => {
+      for (const c of list) {
+        if ('focus' in c) { c.navigate(url); return c.focus(); }
+      }
+      return self.clients.openWindow(url);
+    })
+  );
+});

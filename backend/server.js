@@ -643,6 +643,161 @@ app.patch('/api/challenges/:challengeId/members/:userId/paid', requireAuth, vali
     }
 });
 
+// --- FOTOS DEL GRUPO (muro) ---
+// Devuelve las pruebas aprobadas, de a 6, de la más nueva a la más vieja
+app.get('/api/challenges/:challengeId/wall', requireAuth, validChallengeId, mustBeMember, async (req, res) => {
+    const limit = 6;
+    const offset = Math.max(0, parseInt(req.query.offset, 10) || 0);
+    try {
+        const result = await client.query(
+            `SELECT s.id, to_char(s.submitted_at, 'YYYY-MM-DD') AS day, u.username, p.image
+             FROM challenge_submissions s
+             JOIN users u ON u.id = s.user_id
+             JOIN submission_proofs p ON p.submission_id = s.id
+             WHERE s.challenge_id = $1 AND s.status = 'completed'
+             ORDER BY s.submitted_at DESC, s.id DESC
+             LIMIT $2 OFFSET $3`,
+            [req.params.challengeId, limit + 1, offset]
+        );
+        res.json({ photos: result.rows.slice(0, limit), has_more: result.rows.length > limit });
+    } catch (err) {
+        console.error('Error obteniendo el muro:', err.message, err.code);
+        res.status(500).json({ error: 'Could not load photos' });
+    }
+});
+
+// --- RECORDATORIOS (notificaciones push) ---
+const pushConfigured = () => Boolean(process.env.VAPID_PUBLIC_KEY && process.env.VAPID_PRIVATE_KEY);
+
+const getWebPush = async () => {
+    // En las pruebas se puede reemplazar el envío real con app.set('pushSender', ...)
+    if (app.get('pushSender')) return { sendNotification: app.get('pushSender') };
+    const mod = await import('web-push');
+    const webpush = mod.default || mod; // según la versión del paquete (ESM o CommonJS)
+    webpush.setVapidDetails(
+        process.env.VAPID_SUBJECT || 'mailto:noreply@example.com',
+        process.env.VAPID_PUBLIC_KEY,
+        process.env.VAPID_PRIVATE_KEY
+    );
+    return webpush;
+};
+
+// Envía una notificación a todos los dispositivos de un usuario; borra los que ya no existen
+const sendPushToUser = async (webpush, userId, payload) => {
+    const subs = await client.query('SELECT id, endpoint, p256dh, auth FROM push_subscriptions WHERE user_id = $1', [userId]);
+    let sent = 0, removed = 0, failed = 0;
+    for (const s of subs.rows) {
+        try {
+            await webpush.sendNotification({ endpoint: s.endpoint, keys: { p256dh: s.p256dh, auth: s.auth } }, JSON.stringify(payload));
+            sent++;
+        } catch (err) {
+            if (err.statusCode === 404 || err.statusCode === 410) {
+                await client.query('DELETE FROM push_subscriptions WHERE id = $1', [s.id]);
+                removed++;
+            } else {
+                console.error('Error enviando push:', err.statusCode, err.message);
+                failed++;
+            }
+        }
+    }
+    return { sent, removed, failed };
+};
+
+// La app pide la clave pública para poder suscribir el celular
+app.get('/api/push/public-key', requireAuth, (req, res) => {
+    if (!pushConfigured()) return res.status(503).json({ error: 'Reminders are not set up on the server yet' });
+    res.json({ key: process.env.VAPID_PUBLIC_KEY });
+});
+
+app.post('/api/push/subscribe', requireAuth, async (req, res) => {
+    const { endpoint, keys } = req.body || {};
+    if (typeof endpoint !== 'string' || !endpoint.startsWith('https://') || endpoint.length > 1000 ||
+        !keys || typeof keys.p256dh !== 'string' || typeof keys.auth !== 'string') {
+        return res.status(400).json({ error: 'Invalid subscription' });
+    }
+    try {
+        await client.query(
+            `INSERT INTO push_subscriptions (user_id, endpoint, p256dh, auth) VALUES ($1, $2, $3, $4)
+             ON CONFLICT (endpoint) DO UPDATE SET user_id = EXCLUDED.user_id, p256dh = EXCLUDED.p256dh, auth = EXCLUDED.auth`,
+            [req.userId, endpoint, keys.p256dh, keys.auth]
+        );
+        res.json({ subscribed: true });
+    } catch (err) {
+        console.error('Error guardando suscripción:', err.message, err.code);
+        res.status(500).json({ error: 'Could not save reminders' });
+    }
+});
+
+app.delete('/api/push/subscribe', requireAuth, async (req, res) => {
+    const endpoint = req.body && req.body.endpoint;
+    if (typeof endpoint !== 'string') return res.status(400).json({ error: 'Invalid subscription' });
+    try {
+        await client.query('DELETE FROM push_subscriptions WHERE user_id = $1 AND endpoint = $2', [req.userId, endpoint]);
+        res.json({ subscribed: false });
+    } catch (err) {
+        console.error('Error borrando suscripción:', err.message, err.code);
+        res.status(500).json({ error: 'Could not turn off reminders' });
+    }
+});
+
+// Notificación de prueba para vos mismo (para comprobar que funciona)
+app.post('/api/push/test', requireAuth, async (req, res) => {
+    if (!pushConfigured()) return res.status(503).json({ error: 'Reminders are not set up on the server yet' });
+    try {
+        const webpush = await getWebPush();
+        const r = await sendPushToUser(webpush, req.userId, { title: 'AntiPrincess 👑', body: 'Reminders are on! 💪', url: '/groupPrincess' });
+        res.json(r);
+    } catch (err) {
+        console.error('Error en push de prueba:', err.message);
+        res.status(500).json({ error: 'Could not send the test' });
+    }
+});
+
+// Lo llama Vercel todos los días (ver "crons" en vercel.json). Protegido con CRON_SECRET.
+app.get('/api/cron/reminders', async (req, res) => {
+    if (!process.env.CRON_SECRET || req.headers.authorization !== `Bearer ${process.env.CRON_SECRET}`) {
+        return res.status(401).json({ error: 'Unauthorized' });
+    }
+    if (!pushConfigured()) return res.status(503).json({ error: 'Push is not configured' });
+    const today = todayStr();
+    try {
+        const rows = await client.query(
+            `SELECT uc.user_id, c.id, c.name, c.days, to_char(c.start_date, 'YYYY-MM-DD') AS start_date,
+                    (SELECT s.status FROM challenge_submissions s
+                      WHERE s.challenge_id = c.id AND s.user_id = uc.user_id AND s.submitted_at = $1::date) AS today_status,
+                    (SELECT COUNT(*)::int FROM challenge_submissions s
+                      WHERE s.challenge_id = c.id AND s.status = 'pending' AND s.user_id <> uc.user_id
+                      AND NOT EXISTS (SELECT 1 FROM submission_votes v WHERE v.submission_id = s.id AND v.voter_id = uc.user_id)) AS to_vote
+             FROM user_challenges uc
+             JOIN challenges c ON c.id = uc.challenge_id
+             WHERE uc.user_id IN (SELECT user_id FROM push_subscriptions)`,
+            [today]
+        );
+        const perUser = {};
+        for (const r of rows.rows) {
+            if (getState(r, today).status !== 'active') continue;
+            const u = (perUser[r.user_id] = perUser[r.user_id] || { missing: [], toVote: 0 });
+            if (!r.today_status) u.missing.push(r.name);
+            u.toVote += r.to_vote;
+        }
+        const webpush = await getWebPush();
+        let users = 0, sent = 0, removed = 0, failed = 0;
+        for (const [userId, info] of Object.entries(perUser)) {
+            const parts = [];
+            if (info.missing.length) parts.push(`Today's proof is missing: ${info.missing.join(', ')}. Send it before midnight! 🔥`);
+            if (info.toVote) parts.push(`${info.toVote} friend proof${info.toVote === 1 ? '' : 's'} waiting for your vote 🗳️`);
+            if (!parts.length) continue;
+            users++;
+            const r = await sendPushToUser(webpush, Number(userId), { title: 'AntiPrincess 👑', body: parts.join(' '), url: '/groupPrincess' });
+            sent += r.sent; removed += r.removed; failed += r.failed;
+        }
+        res.json({ today, users, sent, removed, failed });
+    } catch (err) {
+        console.error('Error en recordatorios:', err.message, err.code);
+        res.status(500).json({ error: 'Error sending reminders' });
+    }
+});
+
 // ESCUCHA DEL SERVIDOR (Solo para local)
 if (process.env.NODE_ENV !== 'production') {
     app.listen(PORT, () => {
