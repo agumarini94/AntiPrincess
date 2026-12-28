@@ -10,7 +10,7 @@ dotenv.config();
 const app = express();
 
 app.use(cors());
-app.use(express.json());
+app.use(express.json({ limit: '1mb' })); // fotos de prueba comprimidas (~100-300 KB)
 
 // CONFIGURACIÓN PARA VERCEL
 const PORT = process.env.PORT || 3000;
@@ -218,7 +218,7 @@ const computeResults = (members, challenge) => {
 
 const CHALLENGE_COLUMNS = `
     c.id, c.name, c.description, c.princess AS max_players, c.days, c.money, c.winners,
-    c.creator_id, c.join_code, c.points_per_day,
+    c.creator_id, c.join_code, c.points_per_day, c.type,
     to_char(c.start_date, 'YYYY-MM-DD') AS start_date`;
 
 const validChallengeId = (req, res, next) => {
@@ -255,6 +255,7 @@ app.post('/api/challenges', requireAuth, async (req, res) => {
     const money = Number(req.body.money);
     const maxPlayers = parseInt(req.body.princess, 10);
     const winners = parseInt(req.body.winners, 10) || 1;
+    const type = ['sport', 'instagram'].includes(req.body.type) ? req.body.type : 'sport';
 
     if (!name || name.length > 100) return res.status(400).json({ error: 'Give the challenge a name (max 100 characters)' });
     if (!Number.isInteger(days) || days < 1 || days > 365) return res.status(400).json({ error: 'Days must be between 1 and 365' });
@@ -270,9 +271,9 @@ app.post('/api/challenges', requireAuth, async (req, res) => {
         for (let attempt = 0; attempt < 5 && !challenge; attempt++) {
             try {
                 const result = await client.query(
-                    `INSERT INTO challenges (name, description, princess, days, money, winners, creator_id, join_code, start_date)
-                     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::date) RETURNING id, join_code`,
-                    [name, description, maxPlayers, days, money, Math.min(winners, maxPlayers), req.userId, generateJoinCode(), start_date]
+                    `INSERT INTO challenges (name, description, princess, days, money, winners, creator_id, join_code, start_date, type)
+                     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::date, $10) RETURNING id, join_code`,
+                    [name, description, maxPlayers, days, money, Math.min(winners, maxPlayers), req.userId, generateJoinCode(), start_date, type]
                 );
                 challenge = result.rows[0];
             } catch (err) {
@@ -341,9 +342,9 @@ app.get('/api/my-challenges/:userId', requireAuth, mustBeSameUser, async (req, r
                 (SELECT COUNT(*)::int FROM user_challenges x WHERE x.challenge_id = c.id) AS members,
                 (SELECT COUNT(*)::int FROM challenge_submissions s
                     WHERE s.challenge_id = c.id AND s.user_id = $1 AND s.status = 'completed') AS my_check_ins,
-                EXISTS (SELECT 1 FROM challenge_submissions s
-                    WHERE s.challenge_id = c.id AND s.user_id = $1 AND s.status = 'completed'
-                    AND s.submitted_at = $2::date) AS checked_in_today
+                (SELECT s.status FROM challenge_submissions s
+                    WHERE s.challenge_id = c.id AND s.user_id = $1
+                    AND s.submitted_at = $2::date) AS today_status
              FROM challenges c
              JOIN user_challenges uc ON uc.challenge_id = c.id AND uc.user_id = $1
              ORDER BY c.created_at DESC`,
@@ -360,7 +361,9 @@ app.get('/api/my-challenges/:userId', requireAuth, mustBeSameUser, async (req, r
             members: c.members,
             is_creator: c.creator_id === req.userId,
             my_points: c.my_check_ins * c.points_per_day,
-            checked_in_today: c.checked_in_today,
+            checked_in_today: c.today_status === 'completed',
+            today_status: c.today_status,
+            type: c.type,
             ...getState(c, today)
         })));
     } catch (err) {
@@ -381,13 +384,15 @@ app.get('/api/challenges/:challengeId', requireAuth, validChallengeId, mustBeMem
         const rows = await client.query(
             `SELECT u.id AS user_id, u.username, uc.paid,
                     COUNT(cs.id)::int AS check_ins,
-                    COALESCE(BOOL_OR(cs.submitted_at = $2::date), false) AS checked_in_today
+                    (SELECT t.status FROM challenge_submissions t
+                        WHERE t.challenge_id = uc.challenge_id AND t.user_id = uc.user_id
+                        AND t.submitted_at = $2::date) AS today_status
              FROM user_challenges uc
              JOIN users u ON u.id = uc.user_id
              LEFT JOIN challenge_submissions cs
                     ON cs.challenge_id = uc.challenge_id AND cs.user_id = uc.user_id AND cs.status = 'completed'
              WHERE uc.challenge_id = $1
-             GROUP BY u.id, u.username, uc.paid, uc.joined_at
+             GROUP BY u.id, u.username, uc.id
              ORDER BY uc.joined_at ASC`,
             [challengeId, today]
         );
@@ -398,7 +403,8 @@ app.get('/api/challenges/:challengeId', requireAuth, validChallengeId, mustBeMem
                 username: m.username,
                 points: m.check_ins * c.points_per_day,
                 check_ins: m.check_ins,
-                checked_in_today: m.checked_in_today,
+                checked_in_today: m.today_status === 'completed',
+                today_status: m.today_status,
                 paid: m.paid,
                 is_me: m.user_id === req.userId,
                 is_creator: m.user_id === c.creator_id
@@ -429,7 +435,13 @@ app.get('/api/challenges/:challengeId', requireAuth, validChallengeId, mustBeMem
                 paid_count: paidCount,
                 paid_total: perPlayer * paidCount
             },
-            me: { points: me.points, checked_in_today: me.checked_in_today },
+            type: c.type,
+            me: { points: me.points, checked_in_today: me.checked_in_today, today_status: me.today_status },
+            to_vote: (await client.query(
+                `SELECT COUNT(*)::int AS n FROM challenge_submissions s
+                 WHERE s.challenge_id = $1 AND s.status = 'pending' AND s.user_id <> $2
+                 AND NOT EXISTS (SELECT 1 FROM submission_votes v WHERE v.submission_id = s.id AND v.voter_id = $2)`,
+                [challengeId, req.userId])).rows[0].n,
             members,
             results: state.status === 'finished' ? computeResults(members, c) : null
         });
@@ -439,10 +451,39 @@ app.get('/api/challenges/:challengeId', requireAuth, validChallengeId, mustBeMem
     }
 });
 
-// "Cumplí hoy": suma los puntos del día (una sola vez por día)
+// --- PRUEBAS CON FOTO + VOTACIÓN DE AMIGOS ---
+// Quien cumple sube una foto (captura del reloj o del tiempo de pantalla). Queda "pending"
+// hasta que los demás integrantes la aprueban. Solo las pruebas "completed" suman puntos.
+const IMAGE_PREFIX = 'data:image/jpeg;base64,';
+const MAX_IMAGE_CHARS = 700000; // ~500 KB; el frontend comprime a ~100-300 KB
+
+// Cuántas aprobaciones hacen falta según cuántos "otros" pueden votar
+const neededApprovals = (others) => Math.max(1, Math.ceil(others / 2));
+
+// Recalcula el estado de una prueba según los votos
+const resolveSubmission = async (submissionId, challengeId, ownerId) => {
+    const members = await client.query('SELECT COUNT(*)::int AS n FROM user_challenges WHERE challenge_id = $1', [challengeId]);
+    const others = members.rows[0].n - 1;
+    const votes = await client.query(
+        `SELECT COUNT(*) FILTER (WHERE approve)::int AS yes, COUNT(*) FILTER (WHERE NOT approve)::int AS no
+         FROM submission_votes WHERE submission_id = $1`, [submissionId]);
+    const { yes, no } = votes.rows[0];
+    const needed = neededApprovals(others);
+    let status = 'pending';
+    if (yes >= needed) status = 'completed';
+    else if (no > others - needed) status = 'rejected';
+    await client.query("UPDATE challenge_submissions SET status = $1 WHERE id = $2 AND status = 'pending'", [status, submissionId]);
+    return status;
+};
+
+// "Cumplí hoy": sube la foto de prueba (una por día)
 app.post('/api/challenges/:challengeId/checkin', requireAuth, validChallengeId, mustBeMember, async (req, res) => {
     const today = todayStr();
     const { challengeId } = req.params;
+    const image = req.body.image;
+    if (typeof image !== 'string' || !image.startsWith(IMAGE_PREFIX) || image.length > MAX_IMAGE_CHARS) {
+        return res.status(400).json({ error: 'Upload a photo as proof (JPEG, not too big)' });
+    }
     try {
         const found = await client.query(`SELECT ${CHALLENGE_COLUMNS} FROM challenges c WHERE c.id = $1`, [challengeId]);
         if (found.rows.length === 0) return res.status(404).json({ error: 'Challenge not found' });
@@ -452,22 +493,43 @@ app.post('/api/challenges/:challengeId/checkin', requireAuth, validChallengeId, 
         if (state.status === 'upcoming') return res.status(400).json({ error: `This challenge starts on ${state.start_date}` });
         if (state.status === 'finished') return res.status(400).json({ error: 'This challenge is over' });
 
-        const inserted = await client.query(
-            `INSERT INTO challenge_submissions (challenge_id, user_id, submitted_at, status)
-             VALUES ($1, $2, $3::date, 'completed')
-             ON CONFLICT (challenge_id, user_id, submitted_at) DO NOTHING
-             RETURNING id`,
+        // Si la prueba de hoy fue rechazada, se puede volver a enviar otra
+        await client.query(
+            "DELETE FROM challenge_submissions WHERE challenge_id = $1 AND user_id = $2 AND submitted_at = $3::date AND status = 'rejected'",
             [challengeId, req.userId, today]
         );
-        if (inserted.rows.length === 0) return res.status(400).json({ error: 'You already checked in today' });
-        res.json({ message: `+${c.points_per_day} points`, points_added: c.points_per_day });
+
+        const members = await client.query('SELECT COUNT(*)::int AS n FROM user_challenges WHERE challenge_id = $1', [challengeId]);
+        // Si estás solo en el grupo nadie puede votar: se aprueba sola (útil para probar)
+        const status = members.rows[0].n === 1 ? 'completed' : 'pending';
+
+        const inserted = await client.query(
+            `INSERT INTO challenge_submissions (challenge_id, user_id, submitted_at, status)
+             VALUES ($1, $2, $3::date, $4)
+             ON CONFLICT (challenge_id, user_id, submitted_at) DO NOTHING
+             RETURNING id`,
+            [challengeId, req.userId, today, status]
+        );
+        if (inserted.rows.length === 0) return res.status(400).json({ error: 'You already sent your proof today' });
+
+        try {
+            await client.query('INSERT INTO submission_proofs (submission_id, image) VALUES ($1, $2)', [inserted.rows[0].id, image]);
+        } catch (err) {
+            await client.query('DELETE FROM challenge_submissions WHERE id = $1', [inserted.rows[0].id]);
+            throw err;
+        }
+        res.json({
+            status,
+            message: status === 'completed' ? `+${c.points_per_day} points` : 'Proof sent. Waiting for your friends to approve it',
+            points_added: status === 'completed' ? c.points_per_day : 0
+        });
     } catch (err) {
         console.error('Error guardando check-in:', err.message, err.code);
         res.status(500).json({ error: 'Error al guardar el progreso' });
     }
 });
 
-// Deshacer el check-in de hoy (por si apretaste por error)
+// Retirar la prueba de hoy (solo si todavía no fue aprobada)
 app.delete('/api/challenges/:challengeId/checkin', requireAuth, validChallengeId, mustBeMember, async (req, res) => {
     const today = todayStr();
     const { challengeId } = req.params;
@@ -477,15 +539,68 @@ app.delete('/api/challenges/:challengeId/checkin', requireAuth, validChallengeId
         if (getState(found.rows[0], today).status !== 'active') {
             return res.status(400).json({ error: 'You can only undo while the challenge is running' });
         }
-        const removed = await client.query(
-            'DELETE FROM challenge_submissions WHERE challenge_id = $1 AND user_id = $2 AND submitted_at = $3::date RETURNING id',
+        const mine = await client.query(
+            'SELECT id, status FROM challenge_submissions WHERE challenge_id = $1 AND user_id = $2 AND submitted_at = $3::date',
             [challengeId, req.userId, today]
         );
-        if (removed.rows.length === 0) return res.status(404).json({ error: 'You have no check-in today' });
-        res.json({ message: 'Check-in removed' });
+        if (mine.rows.length === 0) return res.status(404).json({ error: 'You have no proof today' });
+        const members = await client.query('SELECT COUNT(*)::int AS n FROM user_challenges WHERE challenge_id = $1', [challengeId]);
+        if (mine.rows[0].status === 'completed' && members.rows[0].n > 1) {
+            return res.status(400).json({ error: 'An approved proof cannot be undone' });
+        }
+        await client.query('DELETE FROM challenge_submissions WHERE id = $1', [mine.rows[0].id]);
+        res.json({ message: 'Proof removed' });
     } catch (err) {
         console.error('Error deshaciendo check-in:', err.message, err.code);
         res.status(500).json({ error: 'Error al deshacer el check-in' });
+    }
+});
+
+// Pruebas de otros integrantes que esperan mi voto (con la foto)
+app.get('/api/challenges/:challengeId/proofs', requireAuth, validChallengeId, mustBeMember, async (req, res) => {
+    try {
+        const result = await client.query(
+            `SELECT s.id, to_char(s.submitted_at, 'YYYY-MM-DD') AS day, u.username, p.image
+             FROM challenge_submissions s
+             JOIN users u ON u.id = s.user_id
+             JOIN submission_proofs p ON p.submission_id = s.id
+             WHERE s.challenge_id = $1 AND s.status = 'pending' AND s.user_id <> $2
+             AND NOT EXISTS (SELECT 1 FROM submission_votes v WHERE v.submission_id = s.id AND v.voter_id = $2)
+             ORDER BY s.id ASC LIMIT 10`,
+            [req.params.challengeId, req.userId]
+        );
+        res.json(result.rows);
+    } catch (err) {
+        console.error('Error obteniendo pruebas:', err.message, err.code);
+        res.status(500).json({ error: 'Could not load proofs' });
+    }
+});
+
+// Votar una prueba (aprobar o rechazar). No se puede votar la propia.
+app.post('/api/challenges/:challengeId/proofs/:submissionId/vote', requireAuth, validChallengeId, mustBeMember, async (req, res) => {
+    const { challengeId, submissionId } = req.params;
+    if (!/^\d+$/.test(submissionId)) return res.status(400).json({ error: 'Invalid proof id' });
+    if (typeof req.body.approve !== 'boolean') return res.status(400).json({ error: 'approve must be true or false' });
+    try {
+        const found = await client.query(
+            'SELECT id, user_id, status FROM challenge_submissions WHERE id = $1 AND challenge_id = $2',
+            [submissionId, challengeId]
+        );
+        if (found.rows.length === 0) return res.status(404).json({ error: 'Proof not found' });
+        const sub = found.rows[0];
+        if (sub.user_id === req.userId) return res.status(400).json({ error: 'You cannot vote your own proof' });
+        if (sub.status !== 'pending') return res.status(400).json({ error: 'This proof was already decided' });
+
+        await client.query(
+            `INSERT INTO submission_votes (submission_id, voter_id, approve) VALUES ($1, $2, $3)
+             ON CONFLICT (submission_id, voter_id) DO UPDATE SET approve = EXCLUDED.approve`,
+            [submissionId, req.userId, req.body.approve]
+        );
+        const status = await resolveSubmission(submissionId, challengeId, sub.user_id);
+        res.json({ status });
+    } catch (err) {
+        console.error('Error votando:', err.message, err.code);
+        res.status(500).json({ error: 'Could not save your vote' });
     }
 });
 
