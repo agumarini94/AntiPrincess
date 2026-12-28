@@ -58,12 +58,6 @@ export default function Login({ onLoginSuccess }) {
             {/* TITULO DINAMICO SEGUN SI ESTA INICIANDO O REGISTRANDOSE */}
             <h2>{isRegistrering ? 'CREATE ACCOUNT' : 'LOGIN'}</h2>
 
-            {!isRegistrering && (
-                <p style={{ fontSize: '13px', color: '#888', marginBottom: '10px', background: '#f5f5f5', padding: '8px 12px', borderRadius: '6px' }}>
-                    Demo: <strong>usertest@demo.com</strong> / <strong>123</strong>
-                </p>
-            )}
-
             <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '10px', maxWidth: '300px', margin: '0 auto' }}>
                 {/* CAMPO DE USERNAME SOLO SI SE ESTA REGISTRANDO */}
                 {isRegistrering && (

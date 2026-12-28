@@ -79,7 +79,7 @@ app.post('/api/login', async (req, res) => {
         const user = result.rows[0];
 
         if (user && await bcrypt.compare(password, user.password)) {
-            const token = jwt.sign({ userId: user.id }, JWT_SECRET, { expiresIn: '2h' });
+            const token = jwt.sign({ userId: user.id }, JWT_SECRET, { expiresIn: '30d' });
             res.json({
                 message: "Welcome!",
                 token,
@@ -397,6 +397,21 @@ app.get('/api/challenges/:challengeId', requireAuth, validChallengeId, mustBeMem
             [challengeId, today]
         );
 
+        // Racha: días seguidos con prueba aprobada (si hoy todavía no cumplió, cuenta desde ayer)
+        const doneDays = await client.query(
+            `SELECT user_id, to_char(submitted_at, 'YYYY-MM-DD') AS d FROM challenge_submissions
+             WHERE challenge_id = $1 AND status = 'completed'`, [challengeId]);
+        const daysByUser = {};
+        doneDays.rows.forEach((r) => { (daysByUser[r.user_id] = daysByUser[r.user_id] || new Set()).add(r.d); });
+        const streakOf = (userId) => {
+            const set = daysByUser[userId];
+            if (!set) return 0;
+            let cursor = set.has(today) ? today : addDays(today, -1);
+            let n = 0;
+            while (set.has(cursor)) { n++; cursor = addDays(cursor, -1); }
+            return n;
+        };
+
         const members = rows.rows
             .map((m) => ({
                 user_id: m.user_id,
@@ -405,6 +420,7 @@ app.get('/api/challenges/:challengeId', requireAuth, validChallengeId, mustBeMem
                 check_ins: m.check_ins,
                 checked_in_today: m.today_status === 'completed',
                 today_status: m.today_status,
+                streak: streakOf(m.user_id),
                 paid: m.paid,
                 is_me: m.user_id === req.userId,
                 is_creator: m.user_id === c.creator_id

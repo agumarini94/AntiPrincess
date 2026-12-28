@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useState, useEffect, useCallback, useRef } from "react";
 import axios from "axios";
 import BASE_URL from '../config';
 
@@ -19,6 +19,23 @@ const TYPES = {
         proof: 'Screenshot of Screen Time / Digital Wellbeing showing today\'s Instagram usage (under 2 hours).'
     }
 };
+
+// Confeti sin librerías: 40 papelitos que caen y desaparecen solos
+function Confetti() {
+    const colors = ['#ff4d6d', '#ffd23f', '#00c2a8', '#4d8bff', '#b66dff'];
+    return (
+        <div style={{ position: 'fixed', inset: 0, pointerEvents: 'none', overflow: 'hidden', zIndex: 9999 }}>
+            <style>{`@keyframes ap-fall { 0% { transform: translateY(-20px) rotate(0deg); opacity: 1; } 100% { transform: translateY(105vh) rotate(720deg); opacity: 0.9; } }`}</style>
+            {Array.from({ length: 40 }).map((_, i) => (
+                <span key={i} style={{
+                    position: 'absolute', top: 0, left: `${(i * 97) % 100}%`, width: '8px', height: '14px',
+                    background: colors[i % colors.length], borderRadius: '2px',
+                    animation: `ap-fall ${1.6 + (i % 5) * 0.35}s ease-in ${(i % 8) * 0.08}s forwards`
+                }} />
+            ))}
+        </div>
+    );
+}
 
 // Reduce la foto a ~900px y la pasa a JPEG liviano antes de enviarla
 const compressImage = (file) => new Promise((resolve, reject) => {
@@ -59,6 +76,8 @@ export default function FriendsTasks({ user }) {
     const [form, setForm] = useState({ name: TYPES.sport.name, description: TYPES.sport.description, princess: 3, days: 7, money: 10, start: 'today', type: 'sport' });
     const [isLoading, setIsLoading] = useState(false);
     const [proofs, setProofs] = useState([]);       // pruebas de otros esperando mi voto
+    const [celebrate, setCelebrate] = useState(false);
+    const prevStatus = useRef(undefined);
     const [photo, setPhoto] = useState(null);       // foto elegida (ya comprimida) antes de enviar
     const [msg, setMsg] = useState({ text: '', type: '' });
 
@@ -91,10 +110,22 @@ export default function FriendsTasks({ user }) {
         setGroup(null);
         setProofs([]);
         setPhoto(null);
+        prevStatus.current = undefined;
         setGroupId(id);
         setView('group');
         loadGroup(id);
     };
+
+    // Confeti cuando tu prueba pasa a aprobada (no al abrir la pantalla)
+    useEffect(() => {
+        if (!group) return;
+        const now = group.me.today_status || null;
+        if (prevStatus.current !== undefined && prevStatus.current !== 'completed' && now === 'completed') {
+            setCelebrate(true);
+            setTimeout(() => setCelebrate(false), 3500);
+        }
+        prevStatus.current = now;
+    }, [group]);
 
     // Refresco automático cada 30 s mientras estás mirando un grupo
     useEffect(() => {
@@ -240,6 +271,7 @@ export default function FriendsTasks({ user }) {
         <div style={{ maxWidth: '520px', margin: '0 auto', padding: '10px', boxSizing: 'border-box' }}>
             <h2>👯 Group Challenges</h2>
             {messageBox}
+            {celebrate && <Confetti />}
 
             {/* ---------- MENÚ ---------- */}
             {view === 'menu' && (
@@ -378,6 +410,13 @@ export default function FriendsTasks({ user }) {
                         </div>
                     </div>
 
+                    {/* Aviso de lo que se juega hoy */}
+                    {group.status === 'active' && !group.me.today_status && group.pool.per_player > 0 && (
+                        <p style={{ color: '#d33', fontWeight: 'bold', margin: '8px 0' }}>
+                            ⚠️ No proof today = 0 points{group.me.points > 0 ? ' and your lead can slip' : ''}.
+                        </p>
+                    )}
+
                     {/* Prueba del día */}
                     {group.status === 'active' && (
                         <div style={card}>
@@ -445,6 +484,26 @@ export default function FriendsTasks({ user }) {
                         </div>
                     )}
 
+                    {/* Podio */}
+                    {group.members.length >= 2 && group.members[0].points > 0 && (
+                        <div style={{ display: 'flex', alignItems: 'flex-end', justifyContent: 'center', gap: '8px', margin: '16px 0 4px' }}>
+                            {[1, 0, 2].map((idx) => {
+                                const m = group.members[idx];
+                                if (!m || m.points === 0) return <div key={idx} style={{ flex: 1 }} />;
+                                const heights = [90, 65, 50];
+                                return (
+                                    <div key={m.user_id} style={{ flex: 1, textAlign: 'center', minWidth: 0 }}>
+                                        <div style={{ fontSize: '1.6em' }}>{['🥇', '🥈', '🥉'][idx]}</div>
+                                        <div style={{ fontSize: '0.85em', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{m.username}{m.is_me ? ' (you)' : ''}</div>
+                                        <div style={{ height: `${heights[idx]}px`, background: ['#ffcc00', '#c0c0c0', '#cd7f32'][idx], borderRadius: '8px 8px 0 0', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 'bold', fontSize: '1.3em', color: '#222' }}>
+                                            {m.points}
+                                        </div>
+                                    </div>
+                                );
+                            })}
+                        </div>
+                    )}
+
                     {/* Ranking */}
                     <h4 style={{ textAlign: 'left', marginBottom: '4px' }}>Ranking</h4>
                     {group.members.map((m, i) => (
@@ -452,10 +511,10 @@ export default function FriendsTasks({ user }) {
                             display: 'flex', alignItems: 'center', gap: '10px', padding: '10px',
                             border: m.is_me ? '1px solid #00ff88' : '1px solid #333', borderRadius: '10px', margin: '6px 0'
                         }}>
-                            <div style={{ width: '24px', fontWeight: 'bold' }}>{i + 1}</div>
+                            <div style={{ width: '28px', fontWeight: 'bold' }}>{m.points > 0 && i < 3 ? ['🥇', '🥈', '🥉'][i] : i + 1}</div>
                             <div style={{ flex: 1, textAlign: 'left', minWidth: 0 }}>
                                 <div style={{ overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                                    {m.username}{m.is_me ? ' (you)' : ''}{m.is_creator ? ' 👑' : ''}
+                                    {m.username}{m.is_me ? ' (you)' : ''}{m.is_creator ? ' 👑' : ''}{m.streak > 1 ? ` 🔥${m.streak}` : ''}
                                 </div>
                                 <div style={{ fontSize: '0.8em', color: '#888' }}>
                                     {group.status === 'active' && ({ completed: '✅ done today · ', pending: '⏳ waiting approval · ', rejected: '❌ rejected · ' }[m.today_status] || '⬜ not yet today · ')}
